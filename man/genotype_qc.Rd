@@ -10,6 +10,7 @@ genotype_qc(
   max_missing = 0.2,
   biallelic_only = TRUE,
   snps_only = FALSE,
+  prefer_ids = NULL,
   verbose = TRUE
 )
 }
@@ -24,11 +25,17 @@ genotype_qc(
 
 \item{snps_only}{Remove indels and other non-SNP variants.}
 
+\item{prefer_ids}{Optional variant IDs (e.g. the SNP names of the GWAS
+file) to keep at duplicated positions.}
+
 \item{verbose}{Print the filter summary.}
 }
 \value{
 The filtered \code{qp_geno} object with \code{maf} and \code{missing} columns
-added to \code{info} and a \code{qc} table (step, removed, remaining).
+added to \code{info}, a \code{qc} table (step, removed, remaining) and \code{dup}, the
+number of duplicated positions (\code{positions}), of those where the kept
+record's ID is in \code{prefer_ids} (\code{by_id}) and where it is not the first
+record (\code{not_first}).
 }
 \description{
 Applies documented marker filters before LD calculation and reports how
@@ -36,7 +43,9 @@ many variants each step removed (the original script used an undefined
 "variance" filter and treated missing calls as homozygous reference).
 }
 \details{
-Steps, in order: duplicated positions (first kept), multi-allelic sites
+Steps, in order: duplicated positions (when several records share a
+chromosome and position, the one whose ID is in \code{prefer_ids} - normally
+the GWAS SNP names - is kept, otherwise the first), multi-allelic sites
 (if \code{biallelic_only}), indels (if \code{snps_only}), call rate (missing
 fraction above \code{max_missing}), minor allele frequency below \code{min_maf}
 (monomorphic sites are always removed).

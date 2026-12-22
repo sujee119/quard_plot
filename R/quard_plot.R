@@ -221,6 +221,7 @@ quard_plot <- function(gwas, gff = NULL, vcf = NULL, blocks = NULL, chr = NULL, 
   }
 
   # 4. region --------------------------------------------------------------------
+  gw_ids <- gw$snp[gw$chr == tgt$chr]
   mode <- region
   if (!is.null(start) && !is.null(end)) {
     mode <- "user"
@@ -239,7 +240,8 @@ quard_plot <- function(gwas, gff = NULL, vcf = NULL, blocks = NULL, chr = NULL, 
     win <- c(max(1, tgt$pos - block_search), tgt$pos + block_search)
     geno_win <- read_genotypes(vcf, chr = tgt$chr, start = win[1], end = win[2], chr_map = chr_map,
                                verbose = verbose)
-    gq <- genotype_qc(geno_win, min_maf = min_maf, max_missing = max_missing, verbose = FALSE)
+    gq <- genotype_qc(geno_win, min_maf = min_maf, max_missing = max_missing, prefer_ids = gw_ids,
+                      verbose = FALSE)
     if (nrow(gq$info) > max_block_snps) {
       nv <- nrow(gq$info)
       near <- which.min(abs(gq$info$pos - tgt$pos))
@@ -279,6 +281,10 @@ quard_plot <- function(gwas, gff = NULL, vcf = NULL, blocks = NULL, chr = NULL, 
   ld_full <- NULL
   r2lead <- NULL
   lead_ld_id <- NULL
+  match_info <- NULL
+  dup_info <- NULL
+  geno_dup <- NULL
+  n_nonstd <- NULL
   need_geno <- any(c("regional", "ld") %in% panels) || want_ld_table || "snps" %in% tables
   if (!is.null(vcf) && need_geno) {
     geno <- if (!is.null(geno_win) && reg$start >= win[1] && reg$end <= win[2]) {
@@ -286,14 +292,27 @@ quard_plot <- function(gwas, gff = NULL, vcf = NULL, blocks = NULL, chr = NULL, 
     } else {
       read_genotypes(vcf, chr = reg$chr, start = reg$start, end = reg$end, chr_map = chr_map, verbose = verbose)
     }
-    geno <- genotype_qc(geno, min_maf = min_maf, max_missing = max_missing, verbose = verbose)
+    gk <- paste(geno$info$chr, geno$info$pos)
+    geno_dup <- unique(gk[duplicated(gk)])
+    n_nonstd <- geno$n_nonstandard %||% 0
+    geno <- genotype_qc(geno, min_maf = min_maf, max_missing = max_missing, prefer_ids = gw_ids,
+                        verbose = verbose)
+    dup_info <- geno$dup
     if (nrow(geno$info) < 2L) {
       .warn("Fewer than two variants passed genotype QC in the region: no LD colouring, LD heatmap or LD table.")
       geno <- NULL
     }
   }
   if (!is.null(geno)) {
-    geno$info$gwas_snp <- gwr$snp[match(geno$info$pos, gwr$pos)]
+    mt <- match_gwas_genotypes(gwr, geno$info, gwas_dup_positions = attr(gw, "dup_positions"),
+                               geno_dup_positions = geno_dup)
+    geno$info$gwas_snp <- mt$snp
+    geno$info$match <- mt$how
+    match_info <- mt$counts
+    .msg(verbose, "GWAS-genotype matching: ", match_info[["by_id"]], " SNP(s) by ID, ",
+         match_info[["by_position"]], " by position (", match_info[["ambiguous"]], " ambiguous)",
+         if (match_info[["allele_mismatch"]] > 0) paste0("; ", match_info[["allele_mismatch"]],
+                                                         " not matched because the alleles disagree"), ".")
     li <- if (!is.na(lead_snp)) match(lead_snp, geno$info$gwas_snp) else NA_integer_
     if (is.na(li)) {
       cand <- which(!is.na(geno$info$gwas_snp))
@@ -357,7 +376,10 @@ quard_plot <- function(gwas, gff = NULL, vcf = NULL, blocks = NULL, chr = NULL, 
     } else {
       pos_l <- lp[inr]
       ids_l <- rownames(lm)[inr]
-      gid <- gwr$snp[match(pos_l, gwr$pos)]
+      mt_l <- match_gwas_genotypes(gwr, data.frame(id = ids_l, chr = reg$chr, pos = pos_l, stringsAsFactors = FALSE),
+                                   gwas_dup_positions = attr(gw, "dup_positions"))
+      gid <- mt_l$snp
+      if (is.null(match_info)) match_info <- mt_l$counts
       ids_l <- ifelse(is.na(gid), ids_l, gid)
       L <- lm[inr, inr, drop = FALSE]
       dimnames(L) <- list(ids_l, ids_l)
@@ -502,6 +524,7 @@ quard_plot <- function(gwas, gff = NULL, vcf = NULL, blocks = NULL, chr = NULL, 
   key_of <- function(nm) if (nm == "SNPs") "snps" else if (grepl("_pairs$", nm)) "ld_pairs" else "ld_matrix"
   info <- list(reg = reg, lead = lead_snp, ld_ref = lead_ld_id, lead_p = if (!is.na(lead_snp)) gwr$p[match(lead_snp, gwr$snp)] else NA,
                th = th, up = upstream_bp, down = downstream_bp, ld_tag = ld_tag,
+               match = match_info, dup = dup_info, nonstd = n_nonstd,
                settings = sprintf(paste("region = %s; min_maf = %s; max_missing = %s; ld_method = %s;",
                                         "ld_stat = %s; ld_r2 = %s; max_ld_snps = %s"),
                                   mode, min_maf, max_missing, ld_method, ld_stat, ld_r2, max_ld_snps))
@@ -672,6 +695,17 @@ quard_plot <- function(gwas, gff = NULL, vcf = NULL, blocks = NULL, chr = NULL, 
     if (!is.null(info$ld_ref) && !is.na(info$lead) && !identical(info$ld_ref, info$lead))
       c("LD reference", sprintf("%s (the lead SNP has no genotypes after QC, so r2 values refer to this SNP)", info$ld_ref)),
     if (!is.null(info$th)) c("Significance line", sprintf("%s (-log10 P = %s)", info$th$label, round(info$th$logp, 2))),
+    if (!is.null(info$match)) c("SNP matching", sprintf(paste(
+      "%s genotyped variant(s) matched to GWAS SNPs: %s by SNP ID, %s by chromosome + position",
+      "(%s of these ambiguous: duplicated position or different ID); %s not matched because the alleles",
+      "disagree; %s genotyped variant(s) without a GWAS SNP"),
+      info$match[["by_id"]] + info$match[["by_position"]], info$match[["by_id"]], info$match[["by_position"]],
+      info$match[["ambiguous"]], info$match[["allele_mismatch"]], info$match[["unmatched"]])),
+    if (!is.null(info$dup)) c("Duplicated positions", sprintf(paste(
+      "%s position(s) with more than one genotype record; at %s the record whose ID is the GWAS SNP was",
+      "kept, otherwise the first record"), info$dup$positions, info$dup$by_id)),
+    if (!is.null(info$nonstd) && info$nonstd > 0) c("Missing codes", sprintf(
+      "%s genotype call(s) read for this figure had a non-standard missing code (e.g. NA) and were set to missing", .fmt(info$nonstd))),
     c("Gene windows", sprintf("promoter (upstream) = %s bp before the gene start; downstream = %s bp after the gene end",
                               .fmt(info$up), .fmt(info$down))))
   do.call(rbind, rows[!vapply(rows, is.null, NA)])

@@ -54,7 +54,9 @@ region are kept. Plain and gzip-compressed VCFs both work.
 Genotype handling: the \code{GT} sub-field is taken from the FORMAT column
 (FORMAT such as \code{GT:AD:DP:GQ} is supported); phased (\code{0|1}) and unphased
 (\code{0/1}) calls are equivalent for dosages; missing calls (\code{.}, \code{./.})
-become \code{NA}; haploid calls are coded 0/2 and polyploid calls are scaled to
+become \code{NA}; alleles that are not whole numbers (non-standard missing
+codes such as \code{NA/NA} or \code{0/NA}) are also set to \code{NA}, with one warning
+giving the number of such calls; haploid calls are coded 0/2 and polyploid calls are scaled to
 the 0-2 range; at multi-allelic sites all non-reference alleles count as
 ALT and the site is flagged (removed by default in \code{\link[=genotype_qc]{genotype_qc()}}).
 }

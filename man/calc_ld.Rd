@@ -28,9 +28,12 @@ each pair the samples genotyped at both variants (missing calls are
 excluded, never imputed). For inbred or fully homozygous samples, such
 as rice germplasm, this equals the haplotype-based \eqn{r^2}; for
 outbred diploids it is the "genotypic" (composite) \eqn{r^2}.
-\item \code{method = "haplotype"}: two-locus haplotype frequencies are estimated by
-the EM algorithm from unphased diploid genotypes (counted directly for
-phased data), and \eqn{r^2 = D^2 / (p_A(1-p_A)p_B(1-p_B))} and
+\item \code{method = "haplotype"}: two-locus haplotype frequencies are the
+maximum-likelihood estimates from unphased diploid genotypes (counted
+directly for phased data). They are found exactly, as in PLINK 1.9: every
+stationary point of the EM equations is a root of a cubic, and the root
+with the highest likelihood is kept (so the result does not depend on a
+starting point). Then \eqn{r^2 = D^2 / (p_A(1-p_A)p_B(1-p_B))} and
 \eqn{D' = D / D_{max}} are derived from them. \code{stat = "dprime"} always
 uses this method.
 }

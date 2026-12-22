@@ -7,7 +7,9 @@
   pos = c("BP", "pos", "position", "ps", "base_pair_location", "bp_position",
           "physical_position", "coordinate"),
   p   = c("P", "p_value", "pvalue", "pval", "p.value", "p_wald", "p_lrt", "p_score",
-          "p_bolt_lmm", "p_bolt_lmm_inf", "p_val")
+          "p_bolt_lmm", "p_bolt_lmm_inf", "p_val"),
+  a1  = c("A1", "allele1", "effect_allele", "alt", "alt_allele", "tested_allele", "ea"),
+  a2  = c("A2", "allele0", "allele2", "other_allele", "ref", "ref_allele", "non_effect_allele", "nea")
 )
 
 #' Read GWAS summary statistics
@@ -28,8 +30,13 @@
 #' removed; P values must lie in (0, 1] (values of exactly 0 are replaced by
 #' the smallest non-zero P value with a warning; values outside \[0, 1\] are
 #' removed with a warning); positions must be positive integers (1-based);
-#' duplicated chromosome-position pairs keep the smallest P value; missing SNP
-#' identifiers are replaced by `chr:pos`.
+#' duplicated chromosome-position pairs keep the smallest P value (the
+#' positions concerned are kept in the attribute `dup_positions`); missing SNP
+#' identifiers are replaced by `chr:pos`. Allele columns (PLINK `A1`/`A2`,
+#' GEMMA `allele1`/`allele0`, `effect_allele`/`other_allele`, `ALT`/`REF`),
+#' when present, are kept as `a1` and `a2` and used by [quard_plot()] to
+#' check that a GWAS SNP and a genotyped variant at the same position are
+#' the same variant.
 #'
 #' @param file Path to the GWAS file, or a data frame.
 #' @param snp_col,chr_col,pos_col,p_col Optional column names (or numbers) to
@@ -38,8 +45,8 @@
 #' @param chr_map Optional name mapping passed to [normalize_chr()].
 #' @param verbose Print progress messages.
 #' @return A data frame of class `qp_gwas` with columns `snp`, `chr`
-#'   (normalised), `pos`, `p` and `logp` (-log10 P), sorted by chromosome and
-#'   position.
+#'   (normalised), `pos`, `p` and `logp` (-log10 P) (and `a1`, `a2` when
+#'   allele columns were found), sorted by chromosome and position.
 #' @export
 read_gwas <- function(file, snp_col = NULL, chr_col = NULL, pos_col = NULL, p_col = NULL,
                       sep = "auto", chr_map = NULL, verbose = TRUE) {
@@ -114,6 +121,8 @@ read_gwas <- function(file, snp_col = NULL, chr_col = NULL, pos_col = NULL, p_co
   pos <- suppressWarnings(as.numeric(raw[[cols$pos]]))
   p <- suppressWarnings(as.numeric(raw[[cols$p]]))
   snp <- if (!is.na(cols$snp)) as.character(raw[[cols$snp]]) else rep(NA_character_, n0)
+  al_cols <- c(a1 = .find_col(nm, .gwas_cols$a1), a2 = .find_col(nm, .gwas_cols$a2))
+  al_cols <- al_cols[!is.na(al_cols) & !al_cols %in% unlist(cols)]
 
   bad <- is.na(chr) | !nzchar(chr) | is.na(pos) | is.na(p)
   if (any(bad)) .msg(verbose, "GWAS: removed ", .fmt(sum(bad)), " row(s) with missing chromosome, position or P value.")
@@ -126,6 +135,13 @@ read_gwas <- function(file, snp_col = NULL, chr_col = NULL, pos_col = NULL, p_co
   if (!any(keep)) .stop("No valid GWAS rows remain in '", src, "' after quality checks.")
   d <- data.frame(snp = snp[keep], chr = chr[keep], pos = pos[keep], p = p[keep],
                   stringsAsFactors = FALSE)
+  for (a in names(al_cols)) {
+    v <- toupper(trimws(as.character(raw[[al_cols[[a]]]][keep])))
+    v[v %in% c("", ".", "NA", "0", "N")] <- NA_character_
+    d[[a]] <- v
+  }
+  if (length(al_cols)) .msg(verbose, "GWAS: allele column(s) ", paste(al_cols, collapse = ", "),
+                            " used to check that GWAS SNPs and genotyped variants agree.")
   zero <- d$p == 0
   if (any(zero)) {
     pmin_nz <- if (any(!zero)) min(d$p[!zero]) else .Machine$double.xmin
@@ -137,6 +153,7 @@ read_gwas <- function(file, snp_col = NULL, chr_col = NULL, pos_col = NULL, p_co
   d$snp[miss_id] <- paste0(d$chr[miss_id], ":", d$pos[miss_id])
   d <- d[order(match(d$chr, sort_chr(d$chr)), d$pos, d$p), , drop = FALSE]
   dup <- duplicated(paste(d$chr, d$pos))
+  dup_positions <- unique(paste(d$chr, d$pos)[dup])
   if (any(dup)) {
     .msg(verbose, "GWAS: ", .fmt(sum(dup)), " duplicated chromosome-position row(s); kept the smallest P value.")
     d <- d[!dup, , drop = FALSE]
@@ -152,7 +169,8 @@ read_gwas <- function(file, snp_col = NULL, chr_col = NULL, pos_col = NULL, p_co
   .msg(verbose, "GWAS: ", .fmt(nrow(d)), " SNPs on ", length(unique(d$chr)),
        " chromosome(s) read from ", src, ".")
   attr(d, "n_input") <- n0
-  attr(d, "columns") <- unlist(cols)
+  attr(d, "columns") <- c(unlist(cols), al_cols)
+  attr(d, "dup_positions") <- dup_positions
   class(d) <- c("qp_gwas", "data.frame")
   d
 }

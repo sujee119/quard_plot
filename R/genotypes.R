@@ -113,15 +113,21 @@
 
 # Convert GT strings to allele dosages on the 0-2 scale.
 #  * missing calls ('.', './.', '.|.', partial calls) -> NA (never 0)
+#  * an allele that is not a whole number (e.g. 'NA' in 'NA/NA', '0/NA',
+#    written by some converters) is also missing; such non-standard calls
+#    are counted (`n_nonstandard`) so that the reader can warn about them
 #  * dosage = 2 * (number of non-reference alleles) / ploidy, so haploid
 #    calls ('0', '1') give 0/2 and polyploid calls are scaled to 0-2
 #  * for multi-allelic sites every non-reference allele counts as ALT
 #  * phased diploid data also return the two haplotypes (0 = REF, 1 = ALT)
 .gt_to_dosage <- function(gt) {
+  gt[is.na(gt)] <- "NA"
   u <- unique(as.vector(gt))
   parts <- strsplit(u, "[/|]")
   n_all <- lengths(parts)
-  miss <- vapply(parts, function(a) !length(a) || any(a %in% c(".", "")), NA)
+  valid <- lapply(parts, function(a) grepl("^[0-9]+$", a))
+  miss <- vapply(valid, function(v) !length(v) || !all(v), NA)
+  nonstd <- vapply(seq_along(parts), function(i) any(!valid[[i]] & !parts[[i]] %in% c(".", "")), NA)
   alt <- vapply(parts, function(a) sum(a != "0"), 0)
   dos <- ifelse(miss, NA_real_, 2 * alt / pmax(n_all, 1L))
   idx <- match(gt, u)
@@ -138,7 +144,7 @@
     H1 <- matrix(a1[idx], nrow = nrow(gt))
     H2 <- matrix(a2[idx], nrow = nrow(gt))
   }
-  list(dosage = D, hap1 = H1, hap2 = H2)
+  list(dosage = D, hap1 = H1, hap2 = H2, n_nonstandard = sum(nonstd[idx]))
 }
 
 .new_geno <- function(info, dosage, samples, hap1 = NULL, hap2 = NULL, source = NA_character_,
@@ -204,7 +210,9 @@ print.qp_geno <- function(x, ...) {
 #' Genotype handling: the `GT` sub-field is taken from the FORMAT column
 #' (FORMAT such as `GT:AD:DP:GQ` is supported); phased (`0|1`) and unphased
 #' (`0/1`) calls are equivalent for dosages; missing calls (`.`, `./.`)
-#' become `NA`; haploid calls are coded 0/2 and polyploid calls are scaled to
+#' become `NA`; alleles that are not whole numbers (non-standard missing
+#' codes such as `NA/NA` or `0/NA`) are also set to `NA`, with one warning
+#' giving the number of such calls; haploid calls are coded 0/2 and polyploid calls are scaled to
 #' the 0-2 range; at multi-allelic sites all non-reference alleles count as
 #' ALT and the site is flagged (removed by default in [genotype_qc()]).
 #'
@@ -286,6 +294,10 @@ read_vcf <- function(file, chr = NULL, start = NULL, end = NULL, samples = NULL,
   G <- as.matrix(dt[, 9L + which(keep_s), drop = FALSE])
   gt <- .extract_gt(G, dt[[9]])
   conv <- .gt_to_dosage(gt)
+  if (conv$n_nonstandard > 0) {
+    .warn(.fmt(conv$n_nonstandard), " genotype calls used a non-standard missing code (e.g. NA) and were set ",
+          "to missing (VCF '", basename(file), "'", where, ").")
+  }
   info <- data.frame(id = dt[[3]], chr = normalize_chr(dt[[1]], chr_map),
                      pos = as.numeric(dt[[2]]), ref = dt[[4]], alt = dt[[5]],
                      stringsAsFactors = FALSE)
@@ -294,6 +306,7 @@ read_vcf <- function(file, chr = NULL, start = NULL, end = NULL, samples = NULL,
   info$multiallelic <- grepl(",", info$alt, fixed = TRUE)
   info$is_snp <- nchar(info$ref) == 1L & grepl("^[ACGTacgt](,[ACGTacgt])*$", info$alt)
   g <- .new_geno(info, conv$dosage, smp[keep_s], conv$hap1, conv$hap2, source = file, how = how)
+  g$n_nonstandard <- conv$n_nonstandard
   o <- order(g$info$pos)
   if (is.unsorted(g$info$pos)) g <- .geno_subset(g, o)
   .msg(verbose, "VCF: ", .fmt(nrow(info)), " variant(s) x ", .fmt(sum(keep_s)), " sample(s)", where,
@@ -442,7 +455,9 @@ as_genotypes <- function(dosage, chr, pos, id = NULL, ref = NA_character_, alt =
 #' many variants each step removed (the original script used an undefined
 #' "variance" filter and treated missing calls as homozygous reference).
 #'
-#' Steps, in order: duplicated positions (first kept), multi-allelic sites
+#' Steps, in order: duplicated positions (when several records share a
+#' chromosome and position, the one whose ID is in `prefer_ids` - normally
+#' the GWAS SNP names - is kept, otherwise the first), multi-allelic sites
 #' (if `biallelic_only`), indels (if `snps_only`), call rate (missing
 #' fraction above `max_missing`), minor allele frequency below `min_maf`
 #' (monomorphic sites are always removed).
@@ -452,12 +467,17 @@ as_genotypes <- function(dosage, chr, pos, id = NULL, ref = NA_character_, alt =
 #' @param max_missing Maximum fraction of missing calls per variant.
 #' @param biallelic_only Remove multi-allelic sites.
 #' @param snps_only Remove indels and other non-SNP variants.
+#' @param prefer_ids Optional variant IDs (e.g. the SNP names of the GWAS
+#'   file) to keep at duplicated positions.
 #' @param verbose Print the filter summary.
 #' @return The filtered `qp_geno` object with `maf` and `missing` columns
-#'   added to `info` and a `qc` table (step, removed, remaining).
+#'   added to `info`, a `qc` table (step, removed, remaining) and `dup`, the
+#'   number of duplicated positions (`positions`), of those where the kept
+#'   record's ID is in `prefer_ids` (`by_id`) and where it is not the first
+#'   record (`not_first`).
 #' @export
 genotype_qc <- function(geno, min_maf = 0.05, max_missing = 0.2, biallelic_only = TRUE,
-                        snps_only = FALSE, verbose = TRUE) {
+                        snps_only = FALSE, prefer_ids = NULL, verbose = TRUE) {
   if (!inherits(geno, "qp_geno")) .stop("`geno` must be a qp_geno object (read_vcf(), read_hapmap()).")
   info <- geno$info
   D <- geno$dosage
@@ -473,7 +493,16 @@ genotype_qc <- function(geno, min_maf = 0.05, max_missing = 0.2, biallelic_only 
     keep <<- keep & !fail
     log <<- rbind(log, data.frame(step = label, removed = rem, remaining = sum(keep)))
   }
-  step(duplicated(paste(info$chr, info$pos)), "duplicated position")
+  key <- paste(info$chr, info$pos)
+  pref <- if (length(prefer_ids)) info$id %in% prefer_ids else rep(FALSE, length(key))
+  o <- order(match(key, key), !pref, seq_along(key))
+  keep_dup <- logical(length(key))
+  keep_dup[o[!duplicated(key[o])]] <- TRUE
+  dup_keys <- unique(key[duplicated(key)])
+  in_dup <- key %in% dup_keys
+  n_by_id <- sum(keep_dup & pref & in_dup)
+  n_changed <- sum(keep_dup & duplicated(key))
+  step(!keep_dup, "duplicated position")
   if (biallelic_only) step(info$multiallelic, "multi-allelic")
   if (snps_only) step(!info$is_snp, "not a SNP")
   step(miss > max_missing, sprintf("missing rate > %s", format(max_missing)))
@@ -482,6 +511,7 @@ genotype_qc <- function(geno, min_maf = 0.05, max_missing = 0.2, biallelic_only 
   out$info$maf <- maf[keep]
   out$info$missing <- miss[keep]
   out$qc <- log
+  out$dup <- list(positions = length(dup_keys), by_id = n_by_id, not_first = n_changed)
   .msg(verbose, "Genotype QC: ", .fmt(sum(keep)), " of ", .fmt(length(keep)), " variant(s) kept (",
        paste(sprintf("%s: -%s", log$step[-1], log$removed[-1]), collapse = "; "), ").")
   out

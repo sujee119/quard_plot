@@ -388,7 +388,9 @@ plot_gene_structure <- function(gff, gene, transcripts = c("all", "canonical"), 
       vt <- data.frame(id = gs$snp, pos = gs$pos, type = "SNP", ref = NA_character_, alt = NA_character_,
                        stringsAsFactors = FALSE)
     }
-    vt$logp <- gs$logp[match(vt$pos, gs$pos)]
+    j <- match(vt$id, gs$snp)
+    j[is.na(j)] <- match(vt$pos[is.na(j)], gs$pos)
+    vt$logp <- gs$logp[j]
   }
   canon <- tx$transcript_id[tx$canonical][1]
   if (is.na(canon)) canon <- tx$transcript_id[1]

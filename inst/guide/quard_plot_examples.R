@@ -1,5 +1,5 @@
 # =============================================================================
-#  quard_plot 2.0.0 - STEP-BY-STEP GUIDE
+#  quard_plot 2.0.1 - STEP-BY-STEP GUIDE
 #
 #  This file shows every function of quard_plot, using YOUR data files.
 #  You do not need to know R well:
@@ -35,7 +35,7 @@
 # STEP 0. Load quardplot
 # -----------------------------------------------------------------------------
 # Needed once (see README): install.packages(c("data.table", "ggplot2", "patchwork"))
-#                           install.packages("quardplot_2.0.0.tar.gz", repos = NULL, type = "source")
+#                           install.packages("quardplot_2.0.1.tar.gz", repos = NULL, type = "source")
 # Optional:  install.packages("writexl")  # Excel (.xlsx) files; without it
 #                                         # you get CSV files (they also open in Excel)
 #            install.packages("ape")      # faster trees for more than 400 samples

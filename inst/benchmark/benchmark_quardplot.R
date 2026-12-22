@@ -18,6 +18,18 @@
 # runs. Peak memory is read from /proc (Linux); it is NA on other systems.
 # Results: bench_results.csv (one row per run), bench_summary.csv (median
 # per setting) and bench_system.txt (hardware, R and package versions).
+#
+# Simulated genotypes (changed in quardplot 2.0.1): inbred lines carrying
+# haplotype blocks of 6 founder haplotypes. Inside each block the founder
+# haplotypes follow a genealogy: every variant arose once, on one branch of a
+# random tree of the 6 founders, so it is carried by one founder or by one
+# clade of related founders, as in real DNA without recombination. Within a
+# block, D' is therefore 1 for every pair of variants. 2% of the calls are
+# missing. Up to version 2.0.0, the founder haplotypes were independent random
+# 0/1 patterns, and 2% of the calls were random heterozygous calls (in inbred
+# lines these act like genotyping errors). Both features lowered D' inside the
+# simulated blocks, and more so with more samples, so the LD-block search
+# found blocks of only a few variants.
 
 args <- commandArgs(trailingOnly = TRUE)
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
@@ -51,12 +63,23 @@ if (length(args) && args[1] == "one") {
 }
 
 # ---- simulated data --------------------------------------------------------------
+# Founder haplotypes of one block (6 x m, TRUE = alternative allele): a random
+# tree of the 6 founders is drawn, and each variant is placed on one of its
+# branches (a single founder or a clade of 2-5 founders), so that the
+# haplotypes follow a genealogy and never show all four gametes.
+.tree_founders <- function(m) {
+  tr <- stats::hclust(stats::dist(matrix(stats::runif(12), 6)))
+  cl <- vector("list", 5)
+  for (j in 1:5) cl[[j]] <- unlist(lapply(tr$merge[j, ], function(v) if (v < 0) -v else cl[[v]]))
+  clades <- c(as.list(1:6), cl[1:4])
+  vapply(sample.int(length(clades), m, replace = TRUE), function(c) 1:6 %in% clades[[c]], logical(6))
+}
 make_data <- function(dir, n_samples, n_var = 100000L, seed = 1L) {
   set.seed(seed)
   len9 <- 23012720
   pos <- sort(sample.int(len9 - 1000L, n_var)) + 500L
-  # haplotype blocks: 6 founder haplotypes per block, inbred lines,
-  # 2% heterozygous calls and 2% missing calls
+  # haplotype blocks: 6 founder haplotypes per block that follow a genealogy
+  # (see .tree_founders()), inbred lines, 2% missing calls
   bsize <- pmax(5L, round(stats::rexp(n_var / 25, 1 / 40)))
   blk <- rep(seq_along(bsize), bsize)[seq_len(n_var)]
   smp <- sprintf("Acc%04d", seq_len(n_samples))
@@ -77,7 +100,7 @@ make_data <- function(dir, n_samples, n_var = 100000L, seed = 1L) {
   ub <- unique(blk)
   found <- lapply(ub, function(b) {
     m <- sum(blk == b)
-    list(h = matrix(stats::runif(6 * m) < stats::runif(m, 0.1, 0.9)[rep(seq_len(m), each = 6)], 6, m),
+    list(h = .tree_founders(m),
          who = sample.int(6L, n_samples, replace = TRUE))
   })
   names(found) <- ub
@@ -91,8 +114,6 @@ make_data <- function(dir, n_samples, n_var = 100000L, seed = 1L) {
       f <- found[[as.character(b)]]
       G[match(k, idx), ] <- t(2L * f$h[f$who, cols, drop = FALSE])
     }
-    het <- matrix(stats::runif(length(G)) < 0.02, nrow(G))
-    G[het] <- 1L
     G[matrix(stats::runif(length(G)) < 0.02, nrow(G))] <- NA_integer_
     G
   }

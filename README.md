@@ -20,8 +20,8 @@ From your GWAS results, gene annotation (GFF3) and genotypes (VCF or HapMap),
 LD (r2, D') and LD blocks are calculated inside R, with the same definitions
 as PLINK 1.9, so PLINK is not needed.
 
-This is version 2.0.0, the first release as an R package; `NEWS.md` lists the
-changes since the original script (version 1.0.0).
+This is version 2.0.1, a bug-fix update of the first release as an R package;
+`NEWS.md` lists the changes since the original script (version 1.0.0).
 
 ## Install
 
@@ -40,15 +40,15 @@ changes since the original script (version 1.0.0).
    remotes::install_github("sujee119/quard_plot")
    ```
 
-   or from the release file `quardplot_2.0.0.tar.gz` (no compiler or Rtools
+   or from the release file `quardplot_2.0.1.tar.gz` (no compiler or Rtools
    needed, also on Windows and macOS):
 
    ```r
-   install.packages("quardplot_2.0.0.tar.gz", repos = NULL, type = "source")
+   install.packages("quardplot_2.0.1.tar.gz", repos = NULL, type = "source")
    ```
 
    Give the full path if the file is not in your working directory, e.g.
-   `install.packages("C:/Users/me/Downloads/quardplot_2.0.0.tar.gz", repos = NULL, type = "source")`.
+   `install.packages("C:/Users/me/Downloads/quardplot_2.0.1.tar.gz", repos = NULL, type = "source")`.
 
 ## Start
 

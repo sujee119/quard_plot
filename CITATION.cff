@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use quardplot, please cite it as below."
 type: software
 title: "quardplot: aligned GWAS locus plots with linkage disequilibrium calculated from local genotype data"
-version: 2.0.0
+version: 2.0.1
 license: MIT
 repository-code: "https://github.com/sujee119/quard_plot"
 authors:

@@ -59,9 +59,16 @@
        dh = k11 * 0)
 }
 
-# EM estimate of two-locus haplotype frequencies (Excoffier & Slatkin 1995),
-# vectorised over pairs. Double heterozygotes are split between the
-# coupling (11/00) and repulsion (10/01) phases.
+# Maximum-likelihood two-locus haplotype frequencies from unphased genotypes
+# (Excoffier & Slatkin 1995), vectorised over pairs. Only double
+# heterozygotes (DH) have unknown phase. With the allele frequencies fixed at
+# their maximum-likelihood values, every stationary point of the likelihood in
+# p11 is a root of a cubic (the EM fixed-point equation; Gaunt et al. 2007,
+# as in PLINK 1.9). All real roots inside the feasible range are evaluated and
+# the one with the highest likelihood is kept, so the global maximum is found
+# exactly (an EM started from one point can stop at a lower local maximum when
+# a pair has many double heterozygotes). `tol` and `max_iter` are kept for
+# compatibility and are not used.
 .em_haplo <- function(k, tol = 1e-10, max_iter = 1000L) {
   dims <- dim(k$k11)
   K11 <- as.vector(k$k11)
@@ -75,28 +82,97 @@
   p10 <- (K10 + DH / 2) / N
   p01 <- (K01 + DH / 2) / N
   p00 <- (K00 + DH / 2) / N
-  # iterate only the pairs with double heterozygotes that have not converged
   act <- which(DH > 0 & !is.na(N))
-  it <- 0L
-  while (length(act) && it < max_iter) {
-    it <- it + 1L
-    a <- p11[act] * p00[act]
-    b <- p10[act] * p01[act]
-    th <- a / (a + b)
-    th[!is.finite(th)] <- 0.5
-    n11 <- (K11[act] + DH[act] * th) / N[act]
-    n10 <- (K10[act] + DH[act] * (1 - th)) / N[act]
-    n01 <- (K01[act] + DH[act] * (1 - th)) / N[act]
-    n00 <- (K00[act] + DH[act] * th) / N[act]
-    d <- pmax(abs(n11 - p11[act]), abs(n10 - p10[act]))
-    p11[act] <- n11
-    p10[act] <- n10
-    p01[act] <- n01
-    p00[act] <- n00
-    act <- act[!(is.na(d) | d < tol)]
+  if (length(act)) {
+    x <- .hap_ml_p11(K11[act], K10[act], K01[act], K00[act], DH[act], N[act])
+    pA <- (K11[act] + K10[act] + DH[act]) / N[act]
+    pB <- (K11[act] + K01[act] + DH[act]) / N[act]
+    p11[act] <- x
+    p10[act] <- pA - x
+    p01[act] <- pB - x
+    p00[act] <- 1 - pA - pB + x
   }
   shape <- function(v) if (is.null(dims)) v else matrix(v, dims[1], dims[2])
   list(p11 = shape(p11), p10 = shape(p10), p01 = shape(p01), p00 = shape(p00), N = shape(N))
+}
+
+# Two-locus log-likelihood of p11 for given counts and allele frequencies.
+.hap_loglik <- function(x, K11, K10, K01, K00, DH, pA, pB) {
+  xl <- function(n, p) {
+    n <- rep_len(n, length(p))
+    v <- n * log(pmax(p, 0))
+    v[n == 0] <- 0
+    v
+  }
+  xl(K11, x) + xl(K10, pA - x) + xl(K01, pB - x) + xl(K00, 1 - pA - pB + x) +
+    xl(DH, x * (1 - pA - pB + x) + (pA - x) * (pB - x))
+}
+
+# Global maximum-likelihood p11 for pairs with double heterozygotes.
+.hap_ml_p11 <- function(K11, K10, K01, K00, DH, N) {
+  pA <- (K11 + K10 + DH) / N
+  pB <- (K11 + K01 + DH) / N
+  cc <- 1 - pA - pB
+  lo <- pmax(0, -cc)
+  hi <- pmin(pA, pB)
+  # EM fixed point p11 = (K11 + DH * theta(p11)) / N, theta = p11 p00 / (p11 p00 + p10 p01),
+  # written as a cubic a3 x^3 + a2 x^2 + a1 x + a0 = 0 in x = p11
+  s <- cc - pA - pB
+  t <- pA * pB
+  a3 <- 2 * N
+  a2 <- N * s - 2 * K11 - DH
+  a1 <- N * t - K11 * s - DH * cc
+  a0 <- -K11 * t
+  roots <- .cubic_real_roots(a3, a2, a1, a0)
+  f <- function(x, i) ((a3[i] * x + a2[i]) * x + a1[i]) * x + a0[i]
+  df <- function(x, i) (3 * a3[i] * x + 2 * a2[i]) * x + a1[i]
+  best <- rep(NA_real_, length(N))
+  bestll <- rep(-Inf, length(N))
+  for (r in c(roots, list(lo, hi))) {
+    for (it in 1:3) {                       # Newton polish
+      ok <- which(is.finite(r))
+      d <- df(r[ok], ok)
+      ok2 <- is.finite(d) & d != 0
+      ok <- ok[ok2]
+      r[ok] <- r[ok] - f(r[ok], ok) / d[ok2]
+    }
+    r <- ifelse(is.finite(r) & r >= lo - 1e-9 & r <= hi + 1e-9, pmin(pmax(r, lo), hi), NA_real_)
+    ll <- .hap_loglik(r, K11, K10, K01, K00, DH, pA, pB)
+    better <- !is.na(r) & is.finite(ll) & ll > bestll
+    best[better] <- r[better]
+    bestll[better] <- ll[better]
+  }
+  miss <- is.na(best)
+  best[miss] <- ((K11 + DH / 2) / N)[miss]
+  best
+}
+
+# Real roots of a3 x^3 + a2 x^2 + a1 x + a0 (a3 != 0), vectorised. Returns a
+# list of three vectors; NA where a root is not real.
+.cubic_real_roots <- function(a3, a2, a1, a0) {
+  B <- a2 / a3
+  C <- a1 / a3
+  D <- a0 / a3
+  p <- C - B^2 / 3
+  q <- 2 * B^3 / 27 - B * C / 3 + D
+  disc <- (q / 2)^2 + (p / 3)^3
+  sh <- -B / 3
+  cbrt <- function(v) sign(v) * abs(v)^(1 / 3)
+  r1 <- r2 <- r3 <- rep(NA_real_, length(B))
+  one <- disc > 0
+  sq <- sqrt(pmax(disc, 0))
+  r1[one] <- (cbrt(-q / 2 + sq) + cbrt(-q / 2 - sq))[one] + sh[one]
+  three <- !one & p < 0
+  if (any(three)) {
+    m <- 2 * sqrt(-p[three] / 3)
+    phi <- acos(pmin(1, pmax(-1, (3 * q[three] / (2 * p[three])) * sqrt(-3 / p[three]))))
+    r1[three] <- m * cos(phi / 3) + sh[three]
+    r2[three] <- m * cos(phi / 3 - 2 * pi / 3) + sh[three]
+    r3[three] <- m * cos(phi / 3 - 4 * pi / 3) + sh[three]
+  }
+  triple <- !one & !three
+  r1[triple] <- sh[triple]
+  list(r1, r2, r3)
 }
 
 # r2 and |D'| from haplotype frequencies.
@@ -135,9 +211,12 @@
 #'   excluded, never imputed). For inbred or fully homozygous samples, such
 #'   as rice germplasm, this equals the haplotype-based \eqn{r^2}; for
 #'   outbred diploids it is the "genotypic" (composite) \eqn{r^2}.
-#' * `method = "haplotype"`: two-locus haplotype frequencies are estimated by
-#'   the EM algorithm from unphased diploid genotypes (counted directly for
-#'   phased data), and \eqn{r^2 = D^2 / (p_A(1-p_A)p_B(1-p_B))} and
+#' * `method = "haplotype"`: two-locus haplotype frequencies are the
+#'   maximum-likelihood estimates from unphased diploid genotypes (counted
+#'   directly for phased data). They are found exactly, as in PLINK 1.9: every
+#'   stationary point of the EM equations is a root of a cubic, and the root
+#'   with the highest likelihood is kept (so the result does not depend on a
+#'   starting point). Then \eqn{r^2 = D^2 / (p_A(1-p_A)p_B(1-p_B))} and
 #'   \eqn{D' = D / D_{max}} are derived from them. `stat = "dprime"` always
 #'   uses this method.
 #'

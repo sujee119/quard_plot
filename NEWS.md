@@ -1,3 +1,62 @@
+# quardplot 2.0.1
+
+Bug fixes; no change for VCF files with standard missing calls (`./.`) and
+GWAS and genotype files without duplicated positions.
+
+* **Haplotype-based LD (`method = "haplotype"`, `stat = "dprime"`) now uses
+  the global maximum-likelihood haplotype frequencies.** Version 2.0.0 ran the
+  EM algorithm from one starting point (double heterozygotes split evenly
+  between the two phases). For SNP pairs with many double heterozygotes the
+  two-locus likelihood can have two maxima, and the EM could stop at the
+  lower one; pairs with D' close to 1 could also stop before full
+  convergence. The frequencies are now found exactly, as in PLINK 1.9: every
+  stationary point of the likelihood is a root of a cubic equation, and the
+  real root with the highest likelihood is kept. In the rice data of the
+  paper, this changed 10 of 3.15 million SNP pairs by more than 0.001 (up to
+  0.058 in r2 and 0.48 in D'); all now agree with PLINK 1.9. Genotype-based
+  r2 (the default) is unchanged. LD blocks use these frequencies only for the
+  sign of D; the block test in the paper's regions gave identical blocks.
+  New test with two rice SNPs (`tests/testthat/fixtures/em_pair_chr7.vcf`).
+
+* **Non-standard missing genotype codes.** In VCF files, an allele that is
+  not a whole number (for example `NA/NA`, `0/NA` or `NA|1`, written by some
+  conversion scripts) is now read as missing. Version 2.0.0 knew only `.` as
+  missing and counted such alleles as ALT, so `NA/NA` became homozygous ALT
+  and `0/NA` heterozygous. `read_vcf()` now gives one warning with the number
+  of such calls, and the README of `quard_plot()` reports it. The HapMap
+  reader was already correct (`N`, `NN`, `--`, `00` and `NA` are missing); this
+  is now tested.
+* **GWAS SNPs are matched to genotyped variants by SNP ID** when the IDs
+  agree, and otherwise by chromosome and position (version 2.0.0 matched by
+  position only). Each GWAS SNP is matched to at most one variant. When the
+  GWAS file has allele columns (`A1`/`A2`, `allele1`/`allele0`,
+  `effect_allele`/`other_allele`, `ALT`/`REF`), which `read_gwas()` now keeps,
+  a pair whose alleles disagree on both strands is not matched. New exported
+  function `match_gwas_genotypes()`. The same rule is used for LD read from a
+  PLINK file (`ld_file`) and for the variant track of `plot_gene_structure()`.
+* **Duplicated positions in the genotype file**: `genotype_qc()` has a new
+  argument `prefer_ids`; at a position with several records the record whose
+  ID is the GWAS SNP is kept (otherwise the first, as before). `quard_plot()`
+  uses the GWAS SNP names, so the P value and the genotypes of a SNP always
+  come from the same variant.
+* The README written by `quard_plot()` has new lines "SNP matching" (SNPs
+  matched by ID, by position, ambiguous position matches, allele
+  disagreements), "Duplicated positions" and, when relevant, "Missing codes".
+  `read_gwas()` keeps the positions that had duplicated rows in the attribute
+  `dup_positions`.
+* **More realistic benchmark data** (`inst/benchmark/benchmark_quardplot.R`;
+  the package functions are unchanged). Inside each simulated haplotype
+  block, the 6 founder haplotypes now follow a genealogy (each variant is
+  carried by one founder or one clade of a random tree of the founders),
+  and the 2% random heterozygous calls were removed (the samples are inbred
+  lines); the 2% missing calls, the seeds, the sample sizes and the settings
+  are unchanged. Before, the founder haplotypes were independent random 0/1
+  patterns and the random heterozygous calls acted like genotyping errors:
+  both lowered D' inside the simulated blocks, more so with more samples,
+  so the default benchmark runs found LD blocks of only 2-14 variants. The
+  simulated inbred data of the PLINK comparison (`compare_plink.R`) come
+  from the same function.
+
 # quardplot 2.0.0
 
 First release as an R package. Version 1.0.0 was the single script

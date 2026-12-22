@@ -2,7 +2,7 @@
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
-.qp_version <- "2.0.0"
+.qp_version <- "2.0.1"
 
 .stop <- function(...) stop(paste0(...), call. = FALSE)
 

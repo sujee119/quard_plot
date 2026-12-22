@@ -29,8 +29,8 @@ use instead of automatic detection.}
 }
 \value{
 A data frame of class \code{qp_gwas} with columns \code{snp}, \code{chr}
-(normalised), \code{pos}, \code{p} and \code{logp} (-log10 P), sorted by chromosome and
-position.
+(normalised), \code{pos}, \code{p} and \code{logp} (-log10 P) (and \code{a1}, \code{a2} when
+allele columns were found), sorted by chromosome and position.
 }
 \description{
 Reads comma-, tab- or space-separated GWAS results (optionally gzip, bzip2
@@ -50,6 +50,11 @@ Quality checks: rows with missing chromosome, position or P value are
 removed; P values must lie in (0, 1] (values of exactly 0 are replaced by
 the smallest non-zero P value with a warning; values outside [0, 1] are
 removed with a warning); positions must be positive integers (1-based);
-duplicated chromosome-position pairs keep the smallest P value; missing SNP
-identifiers are replaced by \code{chr:pos}.
+duplicated chromosome-position pairs keep the smallest P value (the
+positions concerned are kept in the attribute \code{dup_positions}); missing SNP
+identifiers are replaced by \code{chr:pos}. Allele columns (PLINK \code{A1}/\code{A2},
+GEMMA \code{allele1}/\code{allele0}, \code{effect_allele}/\code{other_allele}, \code{ALT}/\code{REF}),
+when present, are kept as \code{a1} and \code{a2} and used by \code{\link[=quard_plot]{quard_plot()}} to
+check that a GWAS SNP and a genotyped variant at the same position are
+the same variant.
 }
